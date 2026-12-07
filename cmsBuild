@@ -4563,7 +4563,7 @@ def checkPackageInCache(pkg, scheduler):
             for url in urls:
                 urlCheckSum = getUrlChecksum(url)
                 if hasCmsdistGeneratedProperty(url):
-                    genTask = "download-generated-%s" % urlCheckSum
+                    genTask = "download-generated-%s-%s" % (pkg.name, urlCheckSum)
                     genSourcesTasks[bldSrpmTask].append(genTask)
                     scheduler.parallel(genTask, 0, [preSrpmTask], copyGeneratedSource, pkg, scheduler, urlCheckSum, url)
                 fetchTask = "download-%s" % urlCheckSum
