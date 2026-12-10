@@ -2554,9 +2554,9 @@ class Package(object):
     def updatePackageMacros (self):
         if self.name in ["python3"]:
             ver = self.realVersion.split(".")
-            packages_version_data['%{cmsdist_major_version_python3}'] = ver[0]
-            packages_version_data['%{cmsdist_minor_version_python3}'] = ver[1]
-            packages_version_data['%{cmsdist_version_python3}'] = self.realVersion
+            packages_version_data['cmsdist_major_version_python3'] = ver[0]
+            packages_version_data['cmsdist_minor_version_python3'] = ver[1]
+            packages_version_data['cmsdist_version_python3'] = self.realVersion
 
     def initWithSpec(self, specLines, pkgName):
         """ This parses the spec files and creates a structure with its contents.
@@ -3254,9 +3254,9 @@ class Package(object):
                     for src_num, url in [match.groups()]:
                         for element in url.split():
                             element = fixSource(element.strip())
-                            for pkg_ver in packages_version_data:
-                                if pkg_ver in element:
-                                    element = element.replace(pkg_ver, packages_version_data[pkg_ver])
+                            for var in re.findall(r'%\{([^}]+)\}', url):
+                                if var in packages_version_data:
+                                    element = element.replace(f'%{{{var}}}', packages_version_data[var])
                             target.append(element)
                             sourcesNumbers[element] = src_num
                             if '%{cmsdist_chksum_source' in element: has_checksum_source=True
