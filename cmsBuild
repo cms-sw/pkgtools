@@ -51,6 +51,7 @@ PKGFactory = None
 SystemCompilerVersion = {}
 BlackListReferencePkgs = []
 reference_rpm_db_cache = {}
+packages_version_data = {}
 rpm_db_cache = {}
 cmspkg_upload_cache = {"": []}
 rpm_upload_cache = {}
@@ -1849,6 +1850,7 @@ class PackageFactory(object):
                     packageBuildOptionsChanged = True
                     continue
                 pkg.setOptions(self.options)
+                pkg.updatePackageMacros()
                 for sp in pkg.subpackages: sp.checksum = '%{nil}'
                 if pkg.override_version: specLines = fixVersionLine (specLines,pkg.override_version)
                 pkg.origSpec = specLines
@@ -2549,6 +2551,13 @@ class Package(object):
         self.origSpec = fixVersionLine (self.origSpec,self.realVersion)
         self.override_version = self.realVersion
 
+    def updatePackageMacros (self):
+        if self.name in ["python3"]:
+            ver = self.realVersion.split(".")
+            packages_version_data['%{cmsdist_major_version_python3}'] = ver[0]
+            packages_version_data['%{cmsdist_minor_version_python3}'] = ver[1]
+            packages_version_data['%{cmsdist_version_python3}'] = self.realVersion
+
     def initWithSpec(self, specLines, pkgName):
         """ This parses the spec files and creates a structure with its contents.
         """
@@ -2561,6 +2570,7 @@ class Package(object):
             self.buildWithRunPath = False
         if '%' in self.realVersion: self.updateVersion()
         self.version = self.realVersion
+        self.updatePackageMacros ()
         self.parseRevision()
         compilerName = self.options.compilerName
         self.compilerName = compilerName
@@ -3162,8 +3172,8 @@ class Package(object):
         else:
             return cmp(self.name, other.name)
 
-    def getRequiresAndSources(self, subpackage='', oldSourcesNumbers=None):
-        if PKGFactory.getRequiresCache().has_key(self.name):
+    def getRequiresAndSources(self, subpackage='', oldSourcesNumbers=None, force=False):
+        if not force and PKGFactory.getRequiresCache().has_key(self.name):
             return PKGFactory.getRequiresCache()[self.name]
         spec = open(self.tmpspec, "w")
         text = "" if (not oldSourcesNumbers) else getSourcesChecksum(self, oldSourcesNumbers)
@@ -3176,60 +3186,84 @@ class Package(object):
         spec.write(text)
         spec.close()
         deps = []
-        sources = []
         patches = []
-        localSources = []
-        localPatches = []
         buildDeps = []
         queryCommand = "%s ; %s rpm -q --info --specfile %s %s --define 'buildroot /foo' 2>/dev/null" % (
             rpmEnvironmentScript, getCommandPrefix(self.options),
             self.tmpspec, getRpmDefines())
         regexps = PKGFactory.headerMatchingRegexp
-        matchers = [(regexps.REQUIRES_REGEXP, deps),
-                    (regexps.REMOTE_SOURCE_REGEXP, sources),
-                    (regexps.REMOTE_PATCH_REGEXP, patches),
-                    (regexps.LOCAL_SOURCE_REGEXP, localSources),
-                    (regexps.LOCAL_PATCH_REGEXP, localPatches),
-                    (regexps.BUILD_REQUIRES_REGEXP, buildDeps)]
+        lines = [re.sub(r"[\s]+", " ", line).strip("\n\t ") for line in popen(queryCommand).readlines()]
+
+        if not oldSourcesNumbers:
+            localPatches = []
+            cmsdistPath = abspath(self.options.cmsdist)
+            matchers = [(regexps.REQUIRES_REGEXP, deps),
+                        (regexps.BUILD_REQUIRES_REGEXP, buildDeps),
+                        (regexps.REMOTE_PATCH_REGEXP, patches),
+                        (regexps.LOCAL_PATCH_REGEXP, localPatches)]
+
+            for line in lines:
+                for rule, target in matchers:
+                    match = rule.match(line)
+                    if match:
+                        target.extend([element for element in match.group(1).split()])
+                        break
+
+            # If no site is set, simply returns the original dependency name.
+            # If site is set, return "site-dep" as a dependency if site-dep.spec
+            # exists.
+            def siteSpecific(d):
+                if not self.options.site:
+                    return d
+                siteDep = self.options.site + "-" + d
+                siteSpec = join(cmsdistPath, siteDep + ".spec")
+                if exists(join(cmsdistPath, siteDep + ".spec")):
+                    log("Site specific spec %s preferred for %s." % (siteSpec, d), DEBUG)
+                    return siteDep
+                return d
+
+            patches.extend([cmsdist_file(patch, '.patch', self.options, self.name)
+                            for patch in localPatches])
+            self.origRequires = getNonSystemPackages([siteSpecific(d) for d in deps + self.forceRequires], self.options)
+            self.origBuildRequires = getNonSystemPackages(buildDeps, self.options)
+            PKGFactory.getRequiresCache()[self.name] = (deps, [], patches, buildDeps, [])
+            copy_deps = (self.origDependencies[:], self.origBuildDependencies[:], self.dependencies[:])
+            self.parseRequires()
+            self.origDependencies, self.origBuildDependencies, self.dependencies = copy_deps
+        else:
+            pkg_data = PKGFactory.getRequiresCache()[self.name]
+            deps = pkg_data[0]
+            patches = pkg_data[2]
+            buildDeps = pkg_data[3]
 
         def fixSource(source):
             if source.startswith("git:") and not source.startswith("git://"): source = "git://" + source[4:]
             return source
 
+        sources = []
+        localSources = []
+        matchers = [(regexps.REMOTE_SOURCE_REGEXP, sources),
+                    (regexps.LOCAL_SOURCE_REGEXP, localSources)]
+
         sourcesNumbers = {}
         has_checksum_source = False
-        for line in popen(queryCommand).readlines():
-            line = re.sub(r"[\s]+", " ", line).strip("\n\t ")
+        for line in lines:
             for rule, target in matchers:
                 match = rule.match(line)
-                if not match:
-                    continue
-                if rule not in [regexps.REMOTE_SOURCE_REGEXP, regexps.LOCAL_SOURCE_REGEXP]:
-                    target.extend([element for element in match.group(1).split()])
-                else:
+                if match:
                     for src_num, url in [match.groups()]:
                         for element in url.split():
                             element = fixSource(element.strip())
+                            for pkg_ver in packages_version_data:
+                                if pkg_ver in element:
+                                    element = element.replace(pkg_ver, packages_version_data[pkg_ver])
                             target.append(element)
                             sourcesNumbers[element] = src_num
                             if '%{cmsdist_chksum_source' in element: has_checksum_source=True
-                break
-        if has_checksum_source and (not oldSourcesNumbers):
-            return self.getRequiresAndSources(subpackage, sourcesNumbers)
-        cmsdistPath = abspath(self.options.cmsdist)
+                    break
 
-        # If no site is set, simply returns the original dependency name.
-        # If site is set, return "site-dep" as a dependency if site-dep.spec
-        # exists.
-        def siteSpecific(d):
-            if not self.options.site:
-                return d
-            siteDep = self.options.site + "-" + d
-            siteSpec = join(cmsdistPath, siteDep + ".spec")
-            if exists(join(cmsdistPath, siteDep + ".spec")):
-                log("Site specific spec %s preferred for %s." % (siteSpec, d), DEBUG)
-                return siteDep
-            return d
+        if has_checksum_source and (not oldSourcesNumbers):
+            return self.getRequiresAndSources(subpackage, sourcesNumbers, force=True)
 
         for pip_pkg in getPipSourceDependency(sources, self.options.pipPackage):
             if not pip_pkg in deps + buildDeps:
@@ -3238,13 +3272,10 @@ class Package(object):
         for d in userCommandDependencies(sources):
             if not d in deps + buildDeps: buildDeps.append(d)
 
-        deps = [siteSpecific(d) for d in deps + self.forceRequires]
+        deps = getNonSystemPackages([siteSpecific(d) for d in deps + self.forceRequires], self.options)
+        buildDeps = getNonSystemPackages(buildDeps, self.options)
         sources.extend([cmsdist_file(source, '.file', self.options, self.name)
                         for source in localSources])
-        patches.extend([cmsdist_file(patch, '.patch', self.options, self.name)
-                        for patch in localPatches])
-        deps = getNonSystemPackages(deps, self.options)
-        buildDeps = getNonSystemPackages(buildDeps, self.options)
         PKGFactory.getRequiresCache()[self.name] = (deps, sources, patches, buildDeps, sourcesNumbers)
         return (deps, sources, patches, buildDeps, sourcesNumbers)
 
