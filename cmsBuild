@@ -4101,9 +4101,10 @@ def buildPackage(pkg, scheduler, index, actions):
             s3cred = "download-s3-credentials"
             scheduler.parallel(s3cred, 0, [], downloadS3Credentials, scheduler)
             for p in pkg.subpackages + [pkg]:
-                touchTask = "download-upload-store-touch-%s" % basename(p.rpmfilename)
                 dwnTask   = "download-upload-store-%s" % basename(p.rpmfilename)
-                scheduler.parallel(touchTask, 0, [s3cred, dwnTask], touchStoreS3, p.rpmfilename, p, scheduler)
+                if pkg.options.uploadPackageCacheS3:
+                    touchTask = "download-upload-store-touch-%s" % basename(p.rpmfilename)
+                    scheduler.parallel(touchTask, 0, [s3cred, dwnTask], touchStoreS3, p.rpmfilename, p, scheduler)
                 scheduler.forceDone(dwnTask)
             scheduler.log("Build successful %s." % pkg.pkgName())
             for idx in range(len(actions)-1, 0, -1):
