@@ -1082,7 +1082,10 @@ def download(source, dest, options, pkg=None, scheduler=None):
                             sha = getUrlChecksum(line)
                             filesToDownlaod.append([line.rsplit("/", 1)[-1], sha, abspath(join(options.workDir, line))])
                 elif not exists(destFile):
-                    err, out = getstatusoutput("install -D %s %s" % (sfile, destFile))
+                    cmd  = "mkdir -p %s && pid=$$ && " % dirname(destFile)
+                    cmd += "ln -s %s %s.tmp_${pid}.tmp && " % (sfile, destFile)
+                    cmd += "mv -T %s.tmp_${pid}.tmp %s || true" % (destFile, destFile)
+                    err, out = getstatusoutput(cmd)
                     if err:
                         logMsg("Failed to copy generated file %s\n%s" % (destFile, out))
                         getstatusoutput("rm -f %s" % realFile)
@@ -1769,12 +1772,23 @@ class PackageFactory(object):
 
     def processIncludes(self, specLines, pkgName, includes):
         newOrigSpec = []
+        default_pkgname = pkgName
+        if self.options.vectorization and (pkgName in self.virtual_packages):
+            for v in self.options.vectorization:
+                ve = "_%s" % v
+                if pkgName.endswith(ve):
+                     default_pkgname = pkgName.replace(ve, "")
+                     break
+        pkgData = {"n": pkgName, "pkgname": pkgName, "default_pkgname": default_pkgname}
         for line in specLines:
             incmatch = self.syntax.INCLUDE.match(line)
             if not incmatch:
                 newOrigSpec.append(line)
             else:
                 incFilename = cmsdist_file(incmatch.group(1).strip(" \n"), '.file', self.options, pkgName)
+                for var in re.findall(r'%\{([^}]+)\}', incFilename):
+                    if var in pkgData:
+                        incFilename = incFilename.replace(f'%{{{var}}}', pkgData[var])
                 if incFilename in includes: continue
                 includes.append(incFilename)
                 try:
