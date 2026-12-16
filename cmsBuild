@@ -1082,9 +1082,8 @@ def download(source, dest, options, pkg=None, scheduler=None):
                             sha = getUrlChecksum(line)
                             filesToDownlaod.append([line.rsplit("/", 1)[-1], sha, abspath(join(options.workDir, line))])
                 elif not exists(destFile):
-                    cmd  = "mkdir -p %s && pid=$$ && " % dirname(destFile)
-                    cmd += "ln -s %s %s.tmp_${pid}.tmp && " % (sfile, destFile)
-                    cmd += "mv -T %s.tmp_${pid}.tmp %s || true" % (destFile, destFile)
+                    cmd  = "mkdir -p %s && " % dirname(destFile)
+                    cmd += "ln -s %s %s" % (sfile, destFile)
                     err, out = getstatusoutput(cmd)
                     if err:
                         logMsg("Failed to copy generated file %s\n%s" % (destFile, out))
