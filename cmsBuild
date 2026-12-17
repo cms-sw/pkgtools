@@ -72,7 +72,7 @@ packaging_steps = ("prep", "build", "install", "srpm", "rpms")
 priorities = {}
 ReSha256 = r'^[0-9a-f]{64}$'
 # Always add ending / for S3Prefix
-S3Prefix="test/"
+S3Prefix=""
 
 def fatal(message):
     print ("ERROR: " + message)
