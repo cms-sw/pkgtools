@@ -71,6 +71,7 @@ archFirst = True
 packaging_steps = ("prep", "build", "install", "srpm", "rpms")
 priorities = {}
 ReSha256 = r'^[0-9a-f]{64}$'
+# Always add ending / for S3Prefix
 S3Prefix=""
 
 def fatal(message):
@@ -813,6 +814,8 @@ def hasNoCmsdistCacheProperty(s):
 def hasCmsdistExpandedGeneratedProperty(s):
     return 'cmsdist-expanded-source=1' in s and hasCmsdistGeneratedProperty(s)
 
+def getBaseDirForExpandedSources(s):
+    return "" if not "base_directory=" in s else s.split("base_directory=",1)[-1].split("&", 1)[0].rstrip("/")+"/"
 
 def hasCmsdistGeneratedProperty(s):
     for prop in ['cmdist-generated', 'cmsdist-generated']:
@@ -991,6 +994,7 @@ def download(source, dest, options, pkg=None, scheduler=None):
     cmssdtCache = not hasNoCmsdistCacheProperty(source)
     isCmsdistGenerated = hasCmsdistGeneratedProperty(source)
     isCmsdistExpandedGenerated = hasCmsdistExpandedGeneratedProperty(source)
+    baseDirExpSrc = getBaseDirForExpandedSources(source)
     source = fixUrl(source)
     checksum = getUrlChecksum(source)
 
@@ -1080,7 +1084,7 @@ def download(source, dest, options, pkg=None, scheduler=None):
                         for line in ref.readlines():
                             line = line.strip()
                             sha = getUrlChecksum(line)
-                            filesToDownlaod.append([line.rsplit("/", 1)[-1], sha, abspath(join(options.workDir, line))])
+                            filesToDownlaod.append([line.rsplit("/", 1)[-1], sha, abspath(join(options.workDir, baseDirExpSrc, line))])
                 elif not exists(destFile):
                     cmd  = "mkdir -p %s && " % dirname(destFile)
                     cmd += "ln -s %s %s" % (sfile, destFile)
@@ -4350,13 +4354,13 @@ def uploadStoreS3(filename, pkg, scheduler, timeout=300, timeout_increment=60, m
                "store/%s" % filename,
                pkg, scheduler, timeout, timeout_increment, max_try)
 
-def uploadGeneratedSourcesStoreS3(sname, checksum, expand_src, pkg, scheduler):
+def uploadGeneratedSourcesStoreS3(sname, checksum, expand_src, baseDir, pkg, scheduler):
     s3file = getSourceFilePath(sname, checksum)
     realFile = abspath(join(opts.workDir, s3file))
     if exists(join(dirname(realFile), ".no-cmsrep-upload")):
         return
     if expand_src:
-        for (exName, exChecksum, exp) in getExpandedGeneratedSources(realFile):
+        for (exName, exChecksum, exp) in getExpandedGeneratedSources(realFile, baseDir):
             sfile = getSourceFilePath(exName, exChecksum)
             res = uploadFileStoreS3(abspath(join(opts.workDir, sfile)), sfile, pkg, scheduler)
             if res: return res
@@ -4639,9 +4643,9 @@ def checkPackageInCache(pkg, scheduler):
     if isPackageStoreUploadEnabled(pkg):
         s3task = [addS3CredentialsTask(scheduler)]
         genSrcDeps = []
-        for (sname, checksum, expand_src) in getPackageGeneratedSources(pkg, expand_generated=False):
+        for (sname, checksum, expand_src, baseDir) in getPackageGeneratedSources(pkg, expand_generated=False):
             genSrcDeps.append("download-upload-generated-%s" % checksum)
-            scheduler.parallel(genSrcDeps[-1], 0, s3task + ["install-%s" % pkg.pkgName()], uploadGeneratedSourcesStoreS3, sname, checksum, expand_src, pkg, scheduler)
+            scheduler.parallel(genSrcDeps[-1], 0, s3task + ["install-%s" % pkg.pkgName()], uploadGeneratedSourcesStoreS3, sname, checksum, expand_src, baseDir, pkg, scheduler)
         s3task += genSrcDeps
         for p in pkg.subpackages + [pkg]:
             pname = p.pkgName()
@@ -4970,7 +4974,7 @@ def cleanup_server_upload(opts):
     SERVER_TMP_UPLOAD_DIRECTORY = None
 
 
-def getExpandedGeneratedSources(txt_file):
+def getExpandedGeneratedSources(txt_file, baseDirectory=""):
     sourceFiles = []
     with open(txt_file) as ref:
         for line in ref.readlines():
@@ -4979,7 +4983,7 @@ def getExpandedGeneratedSources(txt_file):
             sha = getUrlChecksum(line)
             cacheSource = join(opts.workDir, "SOURCES", "cache", sha[0:2], sha, filename)
             if not exists(cacheSource):
-                getstatusoutput("install -D %s %s" % (join(opts.workDir, line), cacheSource))
+                getstatusoutput("install -D %s %s" % (join(opts.workDir, baseDirectory, line), cacheSource))
             sourceFiles.append((filename, sha, -1))
     return sourceFiles
 
@@ -4992,10 +4996,13 @@ def getPackageGeneratedSources(pkg, expand_generated=True):
             if exists(join(opts.workDir, "SOURCES", "cache", checksum[0:2], checksum, ".no-cmsrep-upload")):
                 continue
             exp_src = 1 if hasCmsdistExpandedGeneratedProperty(source) else 0
-            sourceFiles.append((file_name, checksum, exp_src))
-            if (exp_src == 1) and expand_generated:
+            baseDir = getBaseDirForExpandedSources(source) if (exp_src == 1) else ""
+            sourceFiles.append([file_name, checksum, exp_src])
+            if not expand_generated:
+                sourceFiles[-1].append(baseDir)
+            elif (exp_src == 1):
                 txt_file = join(opts.workDir, "SOURCES", "cache", checksum[0:2], checksum, file_name)
-                sourceFiles += getExpandedGeneratedSources(txt_file)
+                sourceFiles += getExpandedGeneratedSources(txt_file, baseDir)
     return sourceFiles
 
 
