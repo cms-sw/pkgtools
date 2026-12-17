@@ -72,7 +72,7 @@ packaging_steps = ("prep", "build", "install", "srpm", "rpms")
 priorities = {}
 ReSha256 = r'^[0-9a-f]{64}$'
 # Always add ending / for S3Prefix
-S3Prefix=""
+S3Prefix="test/"
 
 def fatal(message):
     print ("ERROR: " + message)
@@ -1082,7 +1082,7 @@ def download(source, dest, options, pkg=None, scheduler=None):
                 if (len(fetchRes)==1):
                     with open(destFile) as ref:
                         for line in ref.readlines():
-                            line = line.strip()
+                            line = line.strip().strip("/")
                             sha = getUrlChecksum(line)
                             filesToDownlaod.append([line.rsplit("/", 1)[-1], sha, abspath(join(options.workDir, baseDirExpSrc, line))])
                 elif not exists(destFile):
@@ -4978,7 +4978,7 @@ def getExpandedGeneratedSources(txt_file, baseDirectory=""):
     sourceFiles = []
     with open(txt_file) as ref:
         for line in ref.readlines():
-            line = line.strip()
+            line = line.strip().strip("/")
             filename = line.rsplit("/",1)[-1]
             sha = getUrlChecksum(line)
             cacheSource = join(opts.workDir, "SOURCES", "cache", sha[0:2], sha, filename)
