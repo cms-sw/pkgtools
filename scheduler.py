@@ -527,12 +527,16 @@ class Scheduler(object):
   def __updateJobStatus(self, taskId, error):
     assert(self.masterThread == threading.current_thread())
     if not error:
-      self.log(f"{taskId} done")
       self.__setState(taskId, State.DONE)
     else:
-      self.log(f"{taskId} failed.\n{error}")
       self.__setState(taskId, State.BROKEN)
       self.errors[taskId] = error
+    finished = self.stateCounter[State.BROKEN] + self.stateCounter[State.DONE]
+    total = len(self.jobs)
+    pending = self.stateCounter[State.PENDING]
+    percent = int(finished*100/total)
+    stat = "failed.\n%s" %error if error else "done"
+    self.log(f"[{percent}%][{finished}/{pending}/{total}] {taskId} {stat}")
     for depTask in self.reverseDeps.get(taskId, set()):
       if self.jobs[depTask]["state"] != State.PENDING:
         continue
